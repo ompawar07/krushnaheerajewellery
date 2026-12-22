@@ -1,0 +1,6 @@
+{
+  "name": "KrushnaHeera Jewellery",
+  "description": "Luxury Indian gold, silver, diamond and artificial jewellery storefront featuring transparent daily market rate pricing.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

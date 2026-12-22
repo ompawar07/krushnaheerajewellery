@@ -1,0 +1,518 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Shared Hardened Primitives ----
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email.lower() == 'ompawar20424@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isOptString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isNonNegNum(val, maxVal) {
+      return (val is int || val is float) && val >= 0 && val <= maxVal;
+    }
+
+    function isStringList(val, maxLen) {
+      return val is list && val.size() <= maxLen && (val.size() == 0 || (val[0] is string && val[0].size() <= 80));
+    }
+
+    // ---- Validation Blueprints ----
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'role', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() <= 180 &&
+        data.role == 'super_admin' &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'phone', 'defaultAddress',
+          'city', 'pincode', 'wishlistIds', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.email is string && data.email.size() <= 180 &&
+        isOptString(data, 'phone', 20) &&
+        isOptString(data, 'defaultAddress', 400) &&
+        isOptString(data, 'city', 80) &&
+        isOptString(data, 'pincode', 12) &&
+        (!('wishlistIds' in data) || isStringList(data.wishlistIds, 60)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['id', 'name', 'group', 'slug', 'description', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'group', 'slug', 'description', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.group in ['gold', 'silver', 'diamond', 'artificial'] &&
+        data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 100 &&
+        data.description is string && data.description.size() <= 300 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMarketRate(data) {
+      return data.keys().hasAll([
+          'id', 'gold24kPerGram', 'gold22kPerGram', 'gold18kPerGram',
+          'silverPerGram', 'effectiveDate', 'effectiveTime', 'updatedBy',
+          'isActive', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'gold24kPerGram', 'gold22kPerGram', 'gold18kPerGram',
+          'silverPerGram', 'effectiveDate', 'effectiveTime', 'notes',
+          'updatedBy', 'isActive', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isNonNegNum(data.gold24kPerGram, 200000) &&
+        isNonNegNum(data.gold22kPerGram, 200000) &&
+        isNonNegNum(data.gold18kPerGram, 200000) &&
+        isNonNegNum(data.silverPerGram, 25000) &&
+        data.effectiveDate is string && data.effectiveDate.size() >= 1 && data.effectiveDate.size() <= 40 &&
+        data.effectiveTime is string && data.effectiveTime.size() >= 1 && data.effectiveTime.size() <= 40 &&
+        isOptString(data, 'notes', 300) &&
+        data.updatedBy is string && data.updatedBy.size() <= 120 &&
+        data.isActive is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll([
+          'id', 'sku', 'name', 'group', 'categoryId', 'categoryName',
+          'metalType', 'purity', 'grossWeightGrams', 'netWeightGrams',
+          'stoneWeightGrams', 'makingChargeType', 'makingChargeValue',
+          'stoneCharges', 'otherCharges', 'gstRatePercent', 'stockQuantity',
+          'sizes', 'occasionTags', 'imageUrl', 'description',
+          'craftsmanshipNote', 'featured', 'newArrival', 'bestSeller',
+          'published', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'sku', 'name', 'group', 'categoryId', 'categoryName',
+          'metalType', 'purity', 'grossWeightGrams', 'netWeightGrams',
+          'stoneWeightGrams', 'basePrice', 'makingChargeType', 'makingChargeValue',
+          'stoneCharges', 'otherCharges', 'gstRatePercent', 'stockQuantity',
+          'sizes', 'occasionTags', 'imageUrl', 'imagePosition', 'description',
+          'craftsmanshipNote', 'featured', 'newArrival', 'bestSeller',
+          'published', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 40 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 140 &&
+        data.group in ['gold', 'silver', 'diamond', 'artificial'] &&
+        data.categoryId is string && data.categoryId.size() <= 80 &&
+        data.categoryName is string && data.categoryName.size() <= 80 &&
+        data.metalType in ['GOLD', 'SILVER', 'DIAMOND', 'ARTIFICIAL'] &&
+        data.purity in ['24K', '22K', '18K', '925 Silver', '999 Silver', 'Imitation'] &&
+        isNonNegNum(data.grossWeightGrams, 5000) &&
+        isNonNegNum(data.netWeightGrams, 5000) &&
+        isNonNegNum(data.stoneWeightGrams, 5000) &&
+        (!('basePrice' in data) || isNonNegNum(data.basePrice, 5000000)) &&
+        data.makingChargeType in ['PERCENT', 'FIXED'] &&
+        isNonNegNum(data.makingChargeValue, 1000000) &&
+        isNonNegNum(data.stoneCharges, 5000000) &&
+        isNonNegNum(data.otherCharges, 1000000) &&
+        isNonNegNum(data.gstRatePercent, 28) &&
+        isNonNegNum(data.stockQuantity, 10000) &&
+        isStringList(data.sizes, 20) &&
+        isStringList(data.occasionTags, 12) &&
+        data.imageUrl is string && data.imageUrl.size() <= 500 &&
+        isOptString(data, 'imagePosition', 40) &&
+        data.description is string && data.description.size() <= 1000 &&
+        data.craftsmanshipNote is string && data.craftsmanshipNote.size() <= 400 &&
+        data.featured is bool &&
+        data.newArrival is bool &&
+        data.bestSeller is bool &&
+        data.published is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+          'orderNumber', 'userId', 'customerName', 'customerEmail',
+          'customerPhone', 'deliveryAddress', 'paymentMethod', 'paymentStatus',
+          'status', 'subtotal', 'gstTotal', 'grandTotal', 'itemCount',
+          'rateEffectiveDate', 'rateSnapshot', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orderNumber', 'userId', 'customerName', 'customerEmail',
+          'customerPhone', 'deliveryAddress', 'paymentMethod', 'paymentStatus',
+          'status', 'subtotal', 'gstTotal', 'grandTotal', 'itemCount',
+          'rateEffectiveDate', 'rateSnapshot', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.orderNumber is string && data.orderNumber.size() >= 1 && data.orderNumber.size() <= 40 &&
+        isValidId(data.userId) &&
+        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
+        data.customerEmail is string && data.customerEmail.size() <= 180 &&
+        data.customerPhone is string && data.customerPhone.size() >= 8 && data.customerPhone.size() <= 20 &&
+        data.deliveryAddress is string && data.deliveryAddress.size() >= 4 && data.deliveryAddress.size() <= 450 &&
+        data.paymentMethod in ['Pay at Store', 'Cash on Delivery', 'Confirm Payment Later'] &&
+        data.paymentStatus in ['Pending', 'Paid', 'Refunded'] &&
+        data.status in [
+          'Pending Confirmation', 'Confirmed', 'Processing',
+          'Ready for Dispatch', 'Shipped', 'Delivered', 'Cancelled'
+        ] &&
+        isNonNegNum(data.subtotal, 100000000) &&
+        isNonNegNum(data.gstTotal, 30000000) &&
+        isNonNegNum(data.grandTotal, 130000000) &&
+        isNonNegNum(data.itemCount, 500) &&
+        data.rateEffectiveDate is string && data.rateEffectiveDate.size() <= 40 &&
+        data.rateSnapshot is map &&
+        isOptString(data, 'notes', 400) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOrderItem(data) {
+      return data.keys().hasAll([
+          'orderId', 'userId', 'productId', 'sku', 'productName', 'purity',
+          'netWeightGrams', 'selectedSize', 'quantity', 'metalRateUsed',
+          'metalValue', 'makingCharges', 'stoneCharges', 'otherCharges',
+          'gstAmount', 'unitFinalPrice', 'lineTotal', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orderId', 'userId', 'productId', 'sku', 'productName', 'purity',
+          'netWeightGrams', 'selectedSize', 'quantity', 'metalRateUsed',
+          'metalValue', 'makingCharges', 'stoneCharges', 'otherCharges',
+          'gstAmount', 'unitFinalPrice', 'lineTotal', 'createdAt'
+        ]) &&
+        isValidId(data.orderId) &&
+        isValidId(data.userId) &&
+        data.productId is string && data.productId.size() <= 80 &&
+        data.sku is string && data.sku.size() <= 40 &&
+        data.productName is string && data.productName.size() <= 140 &&
+        data.purity is string && data.purity.size() <= 30 &&
+        isNonNegNum(data.netWeightGrams, 5000) &&
+        data.selectedSize is string && data.selectedSize.size() <= 40 &&
+        isNonNegNum(data.quantity, 100) && data.quantity >= 1 &&
+        isNonNegNum(data.metalRateUsed, 200000) &&
+        isNonNegNum(data.metalValue, 100000000) &&
+        isNonNegNum(data.makingCharges, 50000000) &&
+        isNonNegNum(data.stoneCharges, 50000000) &&
+        isNonNegNum(data.otherCharges, 10000000) &&
+        isNonNegNum(data.gstAmount, 30000000) &&
+        isNonNegNum(data.unitFinalPrice, 130000000) &&
+        isNonNegNum(data.lineTotal, 130000000) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidInventoryLog(data) {
+      return data.keys().hasAll([
+          'productId', 'sku', 'productName', 'changeQty', 'newStock',
+          'reason', 'updatedBy', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'productId', 'sku', 'productName', 'changeQty', 'newStock',
+          'reason', 'updatedBy', 'createdAt'
+        ]) &&
+        data.productId is string && data.productId.size() <= 80 &&
+        data.sku is string && data.sku.size() <= 40 &&
+        data.productName is string && data.productName.size() <= 140 &&
+        (data.changeQty is int || data.changeQty is float) &&
+        isNonNegNum(data.newStock, 10000) &&
+        data.reason is string && data.reason.size() <= 200 &&
+        data.updatedBy is string && data.updatedBy.size() <= 120 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll([
+          'userId', 'customerName', 'purchaseLabel', 'rating',
+          'comment', 'dateLabel', 'approved', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'customerName', 'purchaseLabel', 'rating',
+          'comment', 'dateLabel', 'approved', 'createdAt'
+        ]) &&
+        isValidId(data.userId) &&
+        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+        data.purchaseLabel is string && data.purchaseLabel.size() <= 120 &&
+        (data.rating is int || data.rating is float) && data.rating >= 1 && data.rating <= 5 &&
+        data.comment is string && data.comment.size() >= 5 && data.comment.size() <= 600 &&
+        data.dateLabel is string && data.dateLabel.size() <= 40 &&
+        data.approved is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidOffer(data) {
+      return data.keys().hasAll(['id', 'title', 'subtitle', 'terms', 'targetGroup', 'active', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'title', 'subtitle', 'terms', 'targetGroup', 'active', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.subtitle is string && data.subtitle.size() <= 280 &&
+        data.terms is string && data.terms.size() <= 200 &&
+        data.targetGroup in ['gold', 'silver', 'diamond', 'artificial', 'all'] &&
+        data.active is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOfflineSale(data) {
+      return data.keys().hasAll([
+          'receiptNumber', 'customerName', 'customerPhone', 'productId',
+          'productName', 'metalType', 'purity', 'netWeightGrams',
+          'metalRateUsed', 'metalValue', 'makingCharges', 'stoneCharges',
+          'otherCharges', 'taxAmount', 'finalAmount', 'paymentMethod',
+          'purchaseDate', 'recordedBy', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'receiptNumber', 'customerName', 'customerPhone', 'productId',
+          'productName', 'metalType', 'purity', 'netWeightGrams',
+          'metalRateUsed', 'metalValue', 'makingCharges', 'stoneCharges',
+          'otherCharges', 'taxAmount', 'finalAmount', 'paymentMethod',
+          'purchaseDate', 'recordedBy', 'createdAt'
+        ]) &&
+        data.receiptNumber is string && data.receiptNumber.size() <= 40 &&
+        data.customerName is string && data.customerName.size() <= 120 &&
+        data.customerPhone is string && data.customerPhone.size() <= 20 &&
+        data.productId is string && data.productId.size() <= 80 &&
+        data.productName is string && data.productName.size() <= 140 &&
+        data.metalType in ['GOLD', 'SILVER', 'DIAMOND', 'ARTIFICIAL'] &&
+        data.purity is string && data.purity.size() <= 30 &&
+        isNonNegNum(data.netWeightGrams, 5000) &&
+        isNonNegNum(data.metalRateUsed, 200000) &&
+        isNonNegNum(data.metalValue, 100000000) &&
+        isNonNegNum(data.makingCharges, 50000000) &&
+        isNonNegNum(data.stoneCharges, 50000000) &&
+        isNonNegNum(data.otherCharges, 10000000) &&
+        isNonNegNum(data.taxAmount, 30000000) &&
+        isNonNegNum(data.finalAmount, 130000000) &&
+        data.paymentMethod in ['Cash', 'Bank Transfer', 'UPI Verified', 'Card at Store'] &&
+        data.purchaseDate is string && data.purchaseDate.size() <= 40 &&
+        data.recordedBy is string && data.recordedBy.size() <= 120 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll([
+          'businessName', 'ownerName', 'primaryPhone', 'secondaryPhone',
+          'additionalContact', 'defaultGstPercent', 'codEnabled',
+          'lowStockThreshold', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'businessName', 'ownerName', 'primaryPhone', 'secondaryPhone',
+          'additionalContact', 'defaultGstPercent', 'codEnabled',
+          'lowStockThreshold', 'storeNotice', 'updatedAt'
+        ]) &&
+        data.businessName is string && data.businessName.size() <= 100 &&
+        data.ownerName is string && data.ownerName.size() <= 100 &&
+        data.primaryPhone is string && data.primaryPhone.size() <= 20 &&
+        data.secondaryPhone is string && data.secondaryPhone.size() <= 20 &&
+        data.additionalContact is string && data.additionalContact.size() <= 100 &&
+        isNonNegNum(data.defaultGstPercent, 28) &&
+        data.codEnabled is bool &&
+        isNonNegNum(data.lowStockThreshold, 100) &&
+        isOptString(data, 'storeNotice', 300) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEnquiry(data) {
+      return data.keys().hasAll([
+          'enquiryCode', 'name', 'phone', 'subject', 'message', 'status', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'enquiryCode', 'name', 'phone', 'subject', 'message', 'status', 'createdAt'
+        ]) &&
+        data.enquiryCode is string && data.enquiryCode.size() <= 40 &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        data.phone is string && data.phone.size() >= 8 && data.phone.size() <= 20 &&
+        data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 120 &&
+        data.message is string && data.message.size() >= 5 && data.message.size() <= 800 &&
+        data.status in ['Open', 'Responded'] &&
+        data.createdAt is timestamp;
+    }
+
+    // ---- Collection Rules ----
+
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(adminUid) && isAdmin() && isValidAdminRecord(incoming()) && incoming().createdAt == request.time;
+      allow update: if isValidId(adminUid) && isAdmin() && isValidAdminRecord(incoming());
+      allow delete: if isValidId(adminUid) && isAdmin();
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isOwner(userId) && isValidUserProfile(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isValidUserProfile(incoming()) && (
+        isAdmin() ||
+        (
+          isOwner(userId) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'phone', 'defaultAddress', 'city', 'pincode', 'wishlistIds', 'updatedAt'
+          ])
+        )
+      );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if true;
+      allow create: if isValidId(categoryId) && isAdmin() && isValidCategory(incoming()) && incoming().updatedAt == request.time;
+      allow update: if isValidId(categoryId) && isAdmin() && isValidCategory(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if isValidId(categoryId) && isAdmin();
+    }
+
+    match /metalRates/{rateId} {
+      allow get: if isValidId(rateId);
+      allow list: if true;
+      allow create: if isValidId(rateId) && isAdmin() && isValidMarketRate(incoming()) && incoming().createdAt == request.time;
+      allow update: if isValidId(rateId) && isAdmin() && isValidMarketRate(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['isActive', 'notes']);
+      allow delete: if isValidId(rateId) && isAdmin();
+    }
+
+    match /products/{productId} {
+      allow get: if isValidId(productId) && (existing().published == true || isAdmin());
+      allow list: if resource.data.published == true || isAdmin();
+      allow create: if isValidId(productId) && isAdmin() && isValidProduct(incoming()) && incoming().updatedAt == request.time;
+      allow update: if isValidId(productId) && isAdmin() && isValidProduct(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if isValidId(productId) && isAdmin();
+    }
+
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(orderId) && isVerifiedUser() && isValidOrder(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'Pending Confirmation' &&
+        incoming().paymentStatus == 'Pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(orderId) && isValidOrder(incoming()) && (
+        isAdmin() ||
+        (
+          isSignedIn() &&
+          existing().userId == request.auth.uid &&
+          existing().status == 'Pending Confirmation' &&
+          incoming().status == 'Cancelled' &&
+          incoming().paymentStatus == existing().paymentStatus &&
+          incoming().grandTotal == existing().grandTotal &&
+          incoming().subtotal == existing().subtotal &&
+          incoming().gstTotal == existing().gstTotal &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        )
+      );
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    match /orderItems/{itemId} {
+      allow get: if isValidId(itemId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(itemId) && isVerifiedUser() && isValidOrderItem(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        existsAfter(/databases/$(database)/documents/orders/$(incoming().orderId));
+      allow update: if isValidId(itemId) && isAdmin() && isValidOrderItem(incoming());
+      allow delete: if isValidId(itemId) && isAdmin();
+    }
+
+    match /inventory/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) && isAdmin() && isValidInventoryLog(incoming()) && incoming().createdAt == request.time;
+      allow update: if isValidId(logId) && isAdmin() && isValidInventoryLog(incoming());
+      allow delete: if isValidId(logId) && isAdmin();
+    }
+
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId) && (existing().approved == true || isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if resource.data.approved == true || isAdmin();
+      allow create: if isValidId(reviewId) && isVerifiedUser() && isValidReview(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().approved == false &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(reviewId) && isAdmin() && isValidReview(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['approved', 'comment']);
+      allow delete: if isValidId(reviewId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+    }
+
+    match /offers/{offerId} {
+      allow get: if isValidId(offerId);
+      allow list: if resource.data.active == true || isAdmin();
+      allow create: if isValidId(offerId) && isAdmin() && isValidOffer(incoming()) && incoming().updatedAt == request.time;
+      allow update: if isValidId(offerId) && isAdmin() && isValidOffer(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if isValidId(offerId) && isAdmin();
+    }
+
+    match /offlineSales/{saleId} {
+      allow get: if isValidId(saleId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(saleId) && isAdmin() && isValidOfflineSale(incoming()) && incoming().createdAt == request.time;
+      allow update: if isValidId(saleId) && isAdmin() && isValidOfflineSale(incoming()) && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(saleId) && isAdmin();
+    }
+
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if false;
+      allow create: if isValidId(settingId) && isAdmin() && isValidSettings(incoming()) && incoming().updatedAt == request.time;
+      allow update: if isValidId(settingId) && isAdmin() && isValidSettings(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if isValidId(settingId) && isAdmin();
+    }
+
+    match /enquiries/{enquiryId} {
+      allow get: if isValidId(enquiryId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(enquiryId) && isValidEnquiry(incoming()) &&
+        incoming().status == 'Open' &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(enquiryId) && isAdmin() && isValidEnquiry(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if isValidId(enquiryId) && isAdmin();
+    }
+  }
+}
